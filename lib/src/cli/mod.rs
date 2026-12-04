@@ -408,6 +408,70 @@ pub fn dispatch(cli_opts: cli::XvcCLI) -> Result<XvcRootOpt> {
     dispatch_with_root(cli_opts, xvc_root_opt)
 }
 
+/// Environment variable that marks a repository as locked by a parent Xvc process.
+///
+/// [lock_repository] skips locking when it's set to the repository's root, so that Xvc commands
+/// run by a locked command (e.g. in pipeline steps) don't wait for their parent forever.
+pub const REPOSITORY_LOCK_ENV: &str = "XVC_REPOSITORY_LOCK";
+
+/// The lock file in the `.xvc` directory. It's covered by the `.xvc/*` rule in `.gitignore`.
+pub const REPOSITORY_LOCK_FILENAME: &str = "lock";
+
+/// A lock that serializes Xvc commands in the same repository. Released when dropped.
+#[derive(Debug)]
+pub struct RepositoryLock {
+    _file: std::fs::File,
+    /// The root of the locked repository
+    pub root: AbsolutePath,
+}
+
+/// Wait for other Xvc commands in the repository of `cli_opts` to finish, and lock it.
+///
+/// Xvc commands read the stores, append to them and commit the result to Git. Two commands
+/// running at the same time read the same state, compete for `.git/index.lock`, and one may stash
+/// the files the other staged. Holding this lock for the whole command runs them one after the
+/// other.
+///
+/// Returns `None` outside a repository, for completion helpers, and when a parent process
+/// already holds the lock (see [REPOSITORY_LOCK_ENV]).
+pub fn lock_repository(cli_opts: &XvcCLI) -> Result<Option<RepositoryLock>> {
+    if matches!(cli_opts.command, XvcSubCommand::_Comp(_)) {
+        return Ok(None);
+    }
+    let Some(root) = get_xvc_config_params(cli_opts)?.xvc_root_dir else {
+        return Ok(None);
+    };
+
+    if std::env::var_os(REPOSITORY_LOCK_ENV)
+        .is_some_and(|locked_root| std::path::Path::new(&locked_root) == root.as_path())
+    {
+        return Ok(None);
+    }
+
+    let lock_path = root.join(xvc_core::XVC_DIR).join(REPOSITORY_LOCK_FILENAME);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)?;
+
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            if !cli_opts.quiet {
+                eprintln!(
+                    "[INFO] Waiting for another Xvc command to finish in {}",
+                    root.to_string_lossy()
+                );
+            }
+            file.lock()?;
+        }
+        Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+    }
+
+    Ok(Some(RepositoryLock { _file: file, root }))
+}
+
 /// Decide configuration sources  from CLI options
 pub fn get_xvc_config_params(cli_opts: &XvcCLI) -> Result<XvcLoadParams> {
     let workdir = if let Some(wd) = &cli_opts.workdir {

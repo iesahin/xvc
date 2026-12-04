@@ -30,6 +30,16 @@ fn main() -> Result<()> {
     }
 
     let cli_opts = xvc::cli::XvcCLI::from_args_os(std::env::args_os())?;
+
+    // Run one Xvc command at a time in a repository. The lock is released when `_lock` is
+    // dropped at the end of main.
+    let _lock = xvc::cli::lock_repository(&cli_opts)?;
+    if let Some(lock) = &_lock {
+        // Let Xvc commands started by this one (e.g. in pipeline steps) know that the
+        // repository is already locked for them.
+        // SAFETY: No other thread is running yet, so nothing reads the environment concurrently.
+        unsafe { env::set_var(xvc::cli::REPOSITORY_LOCK_ENV, lock.root.as_os_str()) };
+    }
     xvc::cli::dispatch(cli_opts)?;
 
     Ok(())
