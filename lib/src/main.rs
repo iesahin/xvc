@@ -30,10 +30,25 @@ fn main() -> Result<()> {
     }
 
     let cli_opts = xvc::cli::XvcCLI::from_args_os(std::env::args_os())?;
+
+    // Run one Xvc command at a time in a repository. The lock is released when `_lock` is
+    // dropped at the end of main.
+    let _lock = xvc::cli::lock_repository(&cli_opts)?;
+    if let Some(lock) = &_lock {
+        // Let Xvc commands started by this one (e.g. in pipeline steps) know that the
+        // repository is already locked for them.
+        // SAFETY: No other thread is running yet, so nothing reads the environment concurrently.
+        unsafe { env::set_var(xvc::cli::REPOSITORY_LOCK_ENV, lock.root.as_os_str()) };
+    }
     match xvc::cli::dispatch(cli_opts) {
         Ok(_) => Ok(()),
         // Errors that only set the exit status, e.g. `check-ignore` with no ignored paths
-        Err(e) if e.is_silent() => std::process::exit(1),
+        Err(e) if e.is_silent() => {
+            // process::exit skips destructors. The OS releases the lock when the process exits
+            // anyway; drop it here so that doesn't have to be relied on.
+            drop(_lock);
+            std::process::exit(1)
+        }
         Err(e) => Err(e),
     }
 }
