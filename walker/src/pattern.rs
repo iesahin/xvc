@@ -198,9 +198,11 @@ fn transform_pattern_for_glob(
     path_kind: PathKind,
 ) -> String {
     let anything_anywhere = |p| format!("**/{p}");
-    let anything_relative = |p, directory| format!("{directory}/**/{p}");
+    // Patterns with a non-final slash are relative to the directory of the ignore file, as in
+    // Git: `/models/temp/` in the root matches `models/temp/` but not `data/models/temp/`.
+    let anything_relative = |p, directory| format!("{directory}/{p}");
     let directory_anywhere = |p| format!("**/{p}/**");
-    let directory_relative = |p, directory| format!("{directory}/**/{p}/**");
+    let directory_relative = |p, directory| format!("{directory}/{p}/**");
 
     match (path_kind, relativity) {
         (PathKind::Any, PatternRelativity::Anywhere) => anything_anywhere(original),
