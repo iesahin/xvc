@@ -112,6 +112,46 @@ pub fn load_targets_from_store(
     filter_targets_from_store(output_snd, xvc_root, &xvc_path_store, current_dir, targets)
 }
 
+/// Returns the targets that point to nothing.
+///
+/// A target is missing when it doesn't contain glob characters, doesn't
+/// exist in the workspace (relative to `current_dir`) and, if `xvc_path_store`
+/// is given, isn't a recorded path or a directory of recorded paths.
+///
+/// Glob targets are never reported: a glob that matches nothing is not an
+/// error.
+pub fn missing_targets(
+    xvc_root: &XvcRoot,
+    current_dir: &AbsolutePath,
+    targets: &Option<Vec<String>>,
+    xvc_path_store: Option<&XvcStore<XvcPath>>,
+) -> Vec<String> {
+    let Some(targets) = targets else {
+        return vec![];
+    };
+    targets
+        .iter()
+        .filter(|t| !t.contains(['*', '?', '[', '{']))
+        .filter(|t| {
+            let path = current_dir.join(t);
+            if path.symlink_metadata().is_ok() {
+                return false;
+            }
+            match (
+                xvc_path_store,
+                XvcPath::new(xvc_root, current_dir, Path::new(t.as_str())),
+            ) {
+                (Some(store), Ok(xvc_path)) => {
+                    let dir_prefix = format!("{}/", xvc_path.as_str().trim_end_matches('/'));
+                    !store.any(|_, p| *p == xvc_path || p.as_str().starts_with(&dir_prefix))
+                }
+                _ => true,
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 /// Filters the paths in the store by given globs.
 ///
 /// If `targets` is None, returns all paths in the store.

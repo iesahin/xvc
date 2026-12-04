@@ -93,9 +93,10 @@ pub fn cmd_hash(
     let text_or_binary = opts.text_or_binary;
     let targets = opts.targets;
 
+    let mut missing = Vec::new();
     for t in targets {
         if !t.exists() {
-            Error::FileNotFound { path: t }.error();
+            missing.push(t.to_string_lossy().to_string());
             continue;
         }
         if t.is_dir() {
@@ -117,5 +118,9 @@ pub fn cmd_hash(
         }
     }
 
-    Ok(())
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::TargetsNotFound { targets: missing })
+    }
 }
