@@ -6,7 +6,7 @@ use std::fs::{self};
 use std::path::PathBuf;
 
 use crate::Result;
-use crate::common::gitignore::make_ignore_handler;
+use crate::common::gitignore::{make_ignore_handler, remove_from_gitignores};
 use crate::common::{FileTextOrBinary, cache_paths_for_xvc_paths, filter_targets_from_store};
 use crate::recheck::{RecheckOperation, make_recheck_handler};
 use clap::Parser;
@@ -53,6 +53,17 @@ pub fn cmd_untrack(
         &Some(opts.targets),
     )?;
 
+    let all_metadata: XvcStore<XvcMetadata> = xvc_root.load_store()?;
+    // Directories are recorded too, but have no content to restore or cache to delete.
+    let untrack_targets: HStore<XvcPath> = untrack_targets
+        .into_iter()
+        .filter(|(xe, _)| all_metadata.get(xe).is_none_or(|md| !md.is_dir()))
+        .collect();
+
+    if untrack_targets.is_empty() {
+        return Err(anyhow::anyhow!("No tracked files found to untrack").into());
+    }
+
     let all_cache_paths = cache_paths_for_xvc_paths(output_snd, &all_paths, &all_content_digests)?;
 
     // Recheck untrack targets with RecheckMethod::Copy, the links will be broken after deletion.
@@ -73,8 +84,31 @@ pub fn cmd_untrack(
 
     for (xe, xvc_path) in untrack_targets.iter() {
         let abs_path = xvc_path.to_absolute_path(xvc_root);
-        if !abs_path.symlink_metadata().unwrap().is_file() {
-            let content_digest = all_content_digests[xe];
+        // Symlinks and hardlinks to the cache are replaced with copies, and missing files are
+        // restored, since the cache files are deleted below.
+        let is_regular_file = abs_path
+            .symlink_metadata()
+            .map(|md| md.is_file())
+            .unwrap_or(false);
+        let is_hardlink = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                abs_path
+                    .symlink_metadata()
+                    .map(|md| md.nlink() > 1)
+                    .unwrap_or(false)
+            }
+            #[cfg(not(unix))]
+            {
+                false
+            }
+        };
+        if !is_regular_file || is_hardlink {
+            let Some(content_digest) = all_content_digests.get(xe).copied() else {
+                debug!(output_snd, "No content digest for {xvc_path}");
+                continue;
+            };
             let recheck_method = RecheckMethod::Copy;
             uwr!(
                 recheck_op_snd.send(Some(RecheckOperation::Recheck {
@@ -212,6 +246,16 @@ pub fn cmd_untrack(
     deletable_paths
         .iter()
         .for_each(|xcp| uwr!(xcp.remove(output_snd, xvc_root), output_snd));
+
+    // Let Git see the untracked files again
+    let untracked_paths: Vec<XvcPath> = untrack_targets.values().cloned().collect();
+    let remaining_paths: Vec<XvcPath> = all_paths
+        .iter()
+        .filter(|(xe, _)| !untrack_entities.contains(xe))
+        .filter(|(xe, _)| all_metadata.get(xe).is_some_and(|md| md.is_file()))
+        .map(|(_, xp)| xp.clone())
+        .collect();
+    remove_from_gitignores(xvc_root, &untracked_paths, &remaining_paths)?;
 
     Ok(())
 }
