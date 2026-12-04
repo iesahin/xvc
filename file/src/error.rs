@@ -26,6 +26,8 @@ pub enum Error {
     },
     #[error("File not found: {path}")]
     FileNotFound { path: PathBuf },
+    #[error("Targets not found: {}", targets.join(", "))]
+    TargetsNotFound { targets: Vec<String> },
     #[error("Internal Error: {message}")]
     InternalError { message: String },
     #[error("Walker Error: {source}")]

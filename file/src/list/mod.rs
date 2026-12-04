@@ -4,7 +4,9 @@
 //! - [cmd_list]  is the entry point to run the command
 
 use crate::Result;
-use crate::common::{FileTextOrBinary, load_targets_from_store, targets_from_disk};
+use crate::common::{
+    FileTextOrBinary, load_targets_from_store, missing_targets, targets_from_disk,
+};
 use crate::error::Error;
 use anyhow::anyhow;
 use chrono;
@@ -674,6 +676,14 @@ pub fn cmd_list_inner(
 
     let current_dir = xvc_root.current_dir();
     let filter_git_paths = !opts.include_git_files;
+
+    {
+        let xvc_path_store = xvc_root.load_store::<XvcPath>()?;
+        let missing = missing_targets(xvc_root, current_dir, &opts.targets, Some(&xvc_path_store));
+        if !missing.is_empty() {
+            return Err(Error::TargetsNotFound { targets: missing });
+        }
+    }
 
     let all_from_disk = targets_from_disk(
         output_snd,

@@ -26,8 +26,8 @@ use crate::common::compare::{
     diff_content_digest, diff_recheck_method, diff_text_or_binary, diff_xvc_path_metadata,
 };
 use crate::common::gitignore::{update_dir_gitignores, update_file_gitignores};
-use crate::common::{FileTextOrBinary, targets_from_disk, update_store_records};
-use crate::error::Result;
+use crate::common::{FileTextOrBinary, missing_targets, targets_from_disk, update_store_records};
+use crate::error::{Error, Result};
 
 use clap::Parser;
 use std::path::PathBuf;
@@ -137,6 +137,10 @@ pub fn cmd_track(
     let opts = cli_opts.update_from_config(conf)?;
     let current_dir = xvc_root.current_dir();
     let filter_git_files = !opts.include_git_files;
+    let missing = missing_targets(xvc_root, current_dir, &opts.targets, None);
+    if !missing.is_empty() {
+        return Err(Error::TargetsNotFound { targets: missing });
+    }
     let targets = targets_from_disk(
         output_snd,
         xvc_root,
