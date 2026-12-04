@@ -20,6 +20,11 @@ pub enum Error {
     #[error("General Xvc Core Error: {msg}")]
     GeneralError { msg: String },
 
+    /// None of the paths given to `xvc check-ignore` is ignored. Like `git check-ignore`, the
+    /// command then exits with status 1 without an error message.
+    #[error("None of the paths are ignored")]
+    NoPathIgnored,
+
     #[error("General Xvc Core Error: {source}")]
     AnyhowError {
         #[from]
