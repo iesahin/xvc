@@ -152,6 +152,59 @@ pub fn missing_targets(
         .collect()
 }
 
+/// Explicit (non-glob) targets that didn't produce any path in `found`.
+///
+/// Returns the targets that are outside the repository and the targets inside it that matched
+/// nothing, e.g., because they are ignored. These are otherwise skipped silently.
+pub fn unmatched_targets(
+    xvc_root: &XvcRoot,
+    current_dir: &AbsolutePath,
+    targets: &Option<Vec<String>>,
+    found: &XvcPathMetadataMap,
+) -> (Vec<String>, Vec<String>) {
+    let mut outside = Vec::new();
+    let mut unmatched = Vec::new();
+    let Some(targets) = targets else {
+        return (outside, unmatched);
+    };
+    let root = xvc_root
+        .absolute_path()
+        .canonicalize()
+        .unwrap_or_else(|_| xvc_root.absolute_path().to_path_buf());
+    for t in targets.iter().filter(|t| !t.contains(['*', '?', '[', '{'])) {
+        // Resolve the parent, not the path itself, to keep symlinks (e.g., ones Xvc created for
+        // the symlink recheck method) as they are.
+        let joined = current_dir.join(t);
+        let resolved = match (joined.parent(), joined.file_name()) {
+            (Some(parent), Some(name)) if name != ".." && name != "." => {
+                parent.canonicalize().map(|p| p.join(name))
+            }
+            _ => joined.canonicalize(),
+        };
+        let Ok(path) = resolved else {
+            continue;
+        };
+        let Ok(rel) = path.strip_prefix(&root) else {
+            outside.push(t.clone());
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let rel = rel.trim_end_matches('/');
+        if rel.is_empty() {
+            // The root itself
+            continue;
+        }
+        let dir_prefix = format!("{rel}/");
+        if !found
+            .keys()
+            .any(|p| p.as_str() == rel || p.as_str().starts_with(&dir_prefix))
+        {
+            unmatched.push(t.clone());
+        }
+    }
+    (outside, unmatched)
+}
+
 /// Filters the paths in the store by given globs.
 ///
 /// If `targets` is None, returns all paths in the store.

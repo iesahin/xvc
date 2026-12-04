@@ -26,7 +26,9 @@ use crate::common::compare::{
     diff_content_digest, diff_recheck_method, diff_text_or_binary, diff_xvc_path_metadata,
 };
 use crate::common::gitignore::{update_dir_gitignores, update_file_gitignores};
-use crate::common::{FileTextOrBinary, missing_targets, targets_from_disk, update_store_records};
+use crate::common::{
+    FileTextOrBinary, missing_targets, targets_from_disk, unmatched_targets, update_store_records,
+};
 use crate::error::{Error, Result};
 
 use clap::Parser;
@@ -148,6 +150,13 @@ pub fn cmd_track(
         &opts.targets,
         filter_git_files,
     )?;
+    let (outside, ignored) = unmatched_targets(xvc_root, current_dir, &opts.targets, &targets);
+    if !outside.is_empty() {
+        return Err(Error::TargetsOutsideRepository { targets: outside });
+    }
+    if !ignored.is_empty() {
+        return Err(Error::TargetsIgnored { targets: ignored });
+    }
     let requested_recheck_method = opts.recheck_method;
     let text_or_binary = opts.text_or_binary.unwrap_or_default();
     let no_parallel = opts.no_parallel;
