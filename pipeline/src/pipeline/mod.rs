@@ -8,7 +8,7 @@ pub mod schema;
 pub mod step;
 pub mod util;
 
-use self::command::XvcStepCommand;
+use self::command::{XvcStepCommand, XvcStepLastCommand};
 use self::deps::XvcDependency;
 use self::deps::compare::superficial_compare_dependency;
 use self::outs::XvcOutput;
@@ -204,6 +204,8 @@ pub struct StepStateParams<'a> {
     step_e: XvcEntity,
     step: &'a XvcStep,
     step_command: &'a XvcStepCommand,
+    /// True if the step's command is different from the command it last ran successfully.
+    command_changed: bool,
     current_states: Arc<RwLock<HStore<XvcStepState>>>,
     step_timeout: &'a Duration,
 
@@ -223,6 +225,7 @@ struct StepThreadParams<'a> {
     state_sender: Sender<Option<XvcStepState>>,
     current_states: Arc<RwLock<HStore<XvcStepState>>>,
     step_commands: &'a XvcStore<XvcStepCommand>,
+    last_commands: &'a XvcStore<XvcStepLastCommand>,
     steps: &'a HStore<XvcStep>,
     dependency_graph: &'a DependencyGraph,
     step_timeout: &'a Duration,
@@ -401,6 +404,7 @@ pub fn the_grand_pipeline_loop(
     let terminate_on_timeout = true;
 
     let step_commands = xvc_root.load_store::<XvcStepCommand>()?;
+    let last_commands = xvc_root.load_store::<XvcStepLastCommand>()?;
 
     let algorithm = *HashAlgorithm::from_config(config)?;
 
@@ -468,6 +472,7 @@ pub fn the_grand_pipeline_loop(
                             pmp: &pmp,
                             output_snd: &output_snd,
                             step_commands: &step_commands,
+                            last_commands: &last_commands,
                             steps: &pipeline_steps,
                             process_pool_size,
                             algorithm,
@@ -518,6 +523,28 @@ pub fn the_grand_pipeline_loop(
                 .read()
                 .as_deref()
                 .map(|output_diffs| update_with_actual(store, output_diffs, true, true))?
+        })?;
+
+        // Record the commands of the steps that have run, so that we can detect command changes
+        // in the next runs. Steps without a recorded command get their current command as a
+        // baseline.
+        let final_states = step_states.read()?;
+        xvc_root.with_store_mut(|store: &mut XvcStore<XvcStepLastCommand>| {
+            for (step_e, state) in final_states.iter() {
+                if let Some(command) = step_commands.get(step_e) {
+                    let current = XvcStepLastCommand::from(command);
+                    let should_record = match store.get(step_e) {
+                        None => true,
+                        Some(last) => {
+                            *last != current && matches!(state, XvcStepState::DoneByRunning(_))
+                        }
+                    };
+                    if should_record {
+                        store.insert(*step_e, current);
+                    }
+                }
+            }
+            Ok(())
         })?;
     }
     Ok(())
@@ -589,6 +616,13 @@ fn step_state_handler(step_e: XvcEntity, params: StepThreadParams) -> Result<()>
     let step_outputs = params.recorded_outputs.children_of(&step_e)?;
     let step = &params.steps[&step_e];
     let step_command = &params.step_commands[&step_e];
+    // If we don't have a record of the last run command (e.g., the step has never run with this
+    // version of Xvc), we don't consider the command changed.
+    let command_changed = params
+        .last_commands
+        .get(&step_e)
+        .map(|last| last.command != step_command.command)
+        .unwrap_or(false);
     let command_process = Arc::new(RwLock::new(CommandProcess::new(step, step_command)));
     let process_poll_milliseconds = 10;
 
@@ -598,6 +632,7 @@ fn step_state_handler(step_e: XvcEntity, params: StepThreadParams) -> Result<()>
         output_snd: params.output_snd,
         algorithm: params.algorithm,
         step_command,
+        command_changed,
         command_process,
         // TODO: Convert this to AtomicUsize
         available_process_slots: Arc::new(RwLock::new(params.process_pool_size)),
@@ -865,7 +900,13 @@ fn s_comparing_diffs_and_outputs_f_thorough_diffs_not_changed<'a>(
     // Create a new scope to read params.output_diffs
     {
         let output_diffs = params.output_diffs.read()?;
-        if output_diffs
+        if params.command_changed {
+            info!(
+                params.output_snd,
+                "[{}] Command has changed since the last run", params.step.name
+            );
+            changed = true;
+        } else if output_diffs
             .iter()
             .any(|(_, diff)| matches!(diff, Diff::ActualMissing { .. }))
         {
@@ -927,7 +968,13 @@ fn s_comparing_diffs_and_outputs_f_superficial_diffs_not_changed<'a>(
 
     {
         let output_diffs = params.output_diffs.read()?;
-        if output_diffs
+        if params.command_changed {
+            info!(
+                params.output_snd,
+                "[{}] Command has changed since the last run", params.step.name
+            );
+            changed = true;
+        } else if output_diffs
             .iter()
             .any(|(_, diff)| matches!(diff, Diff::ActualMissing { .. }))
         {
