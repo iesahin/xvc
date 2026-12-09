@@ -150,6 +150,25 @@ pub enum ListSortCriteria {
     TimestampDesc,
 }
 
+/// Parse a [ListSortCriteria] from the command line, accepting some aliases besides the variant
+/// names: name, path and path-asc for name-asc, path-desc for name-desc, size for size-asc, and
+/// timestamp and ts for ts-asc.
+fn parse_sort_criteria(s: &str) -> std::result::Result<ListSortCriteria, String> {
+    let canonical = match s {
+        "name" | "path" | "path-asc" => "name-asc",
+        "path-desc" => "name-desc",
+        "size" => "size-asc",
+        "timestamp" | "ts" => "ts-asc",
+        other => other,
+    };
+    ListSortCriteria::from_str(canonical).map_err(|_| {
+        format!(
+            "invalid sort criteria '{s}'. Use one of: {}",
+            <ListSortCriteria as strum::VariantNames>::VARIANTS.join(", ")
+        )
+    })
+}
+
 impl FromConfig for ListSortCriteria {
     fn from_config(conf: &xvc_core::XvcConfiguration) -> XvcConfigResult<Box<Self>> {
         let opt =
@@ -563,9 +582,10 @@ pub struct ListCLI {
     /// Sort criteria.
     ///
     /// It can be one of none (default), name-asc, name-desc, size-asc, size-desc, ts-asc, ts-desc.
+    /// name (or path, path-asc), path-desc, size and ts (or timestamp) are accepted as aliases.
     ///
     /// The default option can be set with file.list.sort in the config file.
-    #[arg(long, short = 's', add = ArgValueCompleter::new(strum_variants_completer::<ListSortCriteria>))]
+    #[arg(long, short = 's', value_parser = parse_sort_criteria, add = ArgValueCompleter::new(strum_variants_completer::<ListSortCriteria>))]
     pub sort: Option<ListSortCriteria>,
 
     /// Don't show total number and size of the listed files.

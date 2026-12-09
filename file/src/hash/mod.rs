@@ -107,7 +107,10 @@ pub fn cmd_hash(
             let (digest_snd, digest_rec) = unbounded();
             pipe_path_digest(filtered_path_rec, digest_snd, algorithm, text_or_binary)?;
 
-            for (path, digest) in digest_rec {
+            // Digests are calculated in parallel. Sort them by path for deterministic output.
+            let mut digests: Vec<_> = digest_rec.into_iter().collect();
+            digests.sort_by(|(p1, _), (p2, _)| p1.cmp(p2));
+            for (path, digest) in digests {
                 output!(output_snd, "{digest}\t{}", path.to_string_lossy());
             }
         } else if t.is_file() {
