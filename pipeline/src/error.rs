@@ -59,6 +59,11 @@ pub enum Error {
     #[error("KDL pipeline definition error: {message}")]
     InvalidKdlPipeline { message: String },
     //
+    #[error(
+        "{path} is a directory. File dependencies must be files. Use a glob dependency like --glob '{path}/**' to depend on the files in a directory."
+    )]
+    DirectoryAsFileDependency { path: String },
+
     #[error("Invalid lines definition: {line}")]
     InvalidLinesFormat { line: String },
     //

@@ -1,6 +1,6 @@
 //! Compare all different types of dependencies
 use crate::XvcEntity;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::pipeline::StepStateParams;
 use anyhow::anyhow;
 
@@ -267,6 +267,11 @@ fn thorough_compare_generic(record: &GenericDep) -> Result<Diff<GenericDep>> {
 
 /// Compares a dependency path with the actual metadata and content digest found on disk
 fn thorough_compare_file(cmp_params: &StepStateParams, record: &FileDep) -> Result<Diff<FileDep>> {
+    if record.path.to_absolute_path(cmp_params.xvc_root).is_dir() {
+        return Err(Error::DirectoryAsFileDependency {
+            path: record.path.to_string(),
+        });
+    }
     let actual = FileDep::from_pmp(&record.path, cmp_params.pmp)?;
     let actual = actual.calculate_content_digest(
         cmp_params.xvc_root,
