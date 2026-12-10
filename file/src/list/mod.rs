@@ -4,7 +4,9 @@
 //! - [cmd_list]  is the entry point to run the command
 
 use crate::Result;
-use crate::common::{FileTextOrBinary, load_targets_from_store, targets_from_disk};
+use crate::common::{
+    FileTextOrBinary, load_targets_from_store, missing_targets, targets_from_disk,
+};
 use crate::error::Error;
 use anyhow::anyhow;
 use chrono;
@@ -146,6 +148,25 @@ pub enum ListSortCriteria {
     )]
     /// Sort by timestamp in descending order
     TimestampDesc,
+}
+
+/// Parse a [ListSortCriteria] from the command line, accepting some aliases besides the variant
+/// names: name, path and path-asc for name-asc, path-desc for name-desc, size for size-asc, and
+/// timestamp and ts for ts-asc.
+fn parse_sort_criteria(s: &str) -> std::result::Result<ListSortCriteria, String> {
+    let canonical = match s {
+        "name" | "path" | "path-asc" => "name-asc",
+        "path-desc" => "name-desc",
+        "size" => "size-asc",
+        "timestamp" | "ts" => "ts-asc",
+        other => other,
+    };
+    ListSortCriteria::from_str(canonical).map_err(|_| {
+        format!(
+            "invalid sort criteria '{s}'. Use one of: {}",
+            <ListSortCriteria as strum::VariantNames>::VARIANTS.join(", ")
+        )
+    })
 }
 
 impl FromConfig for ListSortCriteria {
@@ -561,9 +582,10 @@ pub struct ListCLI {
     /// Sort criteria.
     ///
     /// It can be one of none (default), name-asc, name-desc, size-asc, size-desc, ts-asc, ts-desc.
+    /// name (or path, path-asc), path-desc, size and ts (or timestamp) are accepted as aliases.
     ///
     /// The default option can be set with file.list.sort in the config file.
-    #[arg(long, short = 's', add = ArgValueCompleter::new(strum_variants_completer::<ListSortCriteria>))]
+    #[arg(long, short = 's', value_parser = parse_sort_criteria, add = ArgValueCompleter::new(strum_variants_completer::<ListSortCriteria>))]
     pub sort: Option<ListSortCriteria>,
 
     /// Don't show total number and size of the listed files.
@@ -674,6 +696,14 @@ pub fn cmd_list_inner(
 
     let current_dir = xvc_root.current_dir();
     let filter_git_paths = !opts.include_git_files;
+
+    {
+        let xvc_path_store = xvc_root.load_store::<XvcPath>()?;
+        let missing = missing_targets(xvc_root, current_dir, &opts.targets, Some(&xvc_path_store));
+        if !missing.is_empty() {
+            return Err(Error::TargetsNotFound { targets: missing });
+        }
+    }
 
     let all_from_disk = targets_from_disk(
         output_snd,

@@ -26,6 +26,12 @@ pub enum Error {
     },
     #[error("File not found: {path}")]
     FileNotFound { path: PathBuf },
+    #[error("Targets not found: {}", targets.join(", "))]
+    TargetsNotFound { targets: Vec<String> },
+    #[error("Targets are outside the repository: {}", targets.join(", "))]
+    TargetsOutsideRepository { targets: Vec<String> },
+    #[error("Targets matched no files to track. They may be ignored by .xvcignore or .gitignore: {}", targets.join(", "))]
+    TargetsIgnored { targets: Vec<String> },
     #[error("Internal Error: {message}")]
     InternalError { message: String },
     #[error("Walker Error: {source}")]

@@ -183,6 +183,17 @@ pub fn diff_file_content_digest(
                             let actual = ContentDigest::new(&path, algorithm, text_or_binary.0)?;
                             compare_with_stored_digest(actual)
                         }
+                        // Links that resolve to a regular file, e.g., the ones Xvc creates for
+                        // recheck methods, are hashed by their content.
+                        xvc_core::XvcFileType::Reflink
+                        | xvc_core::XvcFileType::Hardlink
+                        | xvc_core::XvcFileType::Symlink
+                            if path_from_store()?.metadata().is_ok_and(|md| md.is_file()) =>
+                        {
+                            let path = path_from_store()?;
+                            let actual = ContentDigest::new(&path, algorithm, text_or_binary.0)?;
+                            compare_with_stored_digest(actual)
+                        }
                         xvc_core::XvcFileType::Reflink
                         | xvc_core::XvcFileType::Hardlink
                         | xvc_core::XvcFileType::Directory
@@ -451,11 +462,29 @@ pub fn diff_content_digest(
             })
     };
 
+    // Links that resolve to regular files are compared as files.
+    let resolves_to_file = |xe: XvcEntity| {
+        stored_xvc_path_store
+            .get(&xe)
+            .map(|xp| {
+                xp.to_absolute_path(xvc_root)
+                    .metadata()
+                    .is_ok_and(|md| md.is_file())
+            })
+            .unwrap_or(false)
+    };
+
     let file_entities = entities
         .iter()
         .filter(|xe| {
             file_type(**xe)
-                .map(|ft| ft == XvcFileType::File)
+                .map(|ft| match ft {
+                    XvcFileType::File => true,
+                    XvcFileType::Symlink | XvcFileType::Hardlink | XvcFileType::Reflink => {
+                        resolves_to_file(**xe)
+                    }
+                    _ => false,
+                })
                 .unwrap_or(false)
         })
         .copied()
