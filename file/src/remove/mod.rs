@@ -21,13 +21,24 @@ use xvc_storage::{StorageIdentifier, XvcStorageOperations};
 /// Remove files from Xvc cache or storage
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
 #[command(rename_all = "kebab-case", author, version)]
+#[command(group(
+    clap::ArgGroup::new("remove_from")
+        .args(["from_cache", "from_storage"])
+        .required(true)
+        .multiple(true)
+))]
 pub struct RemoveCLI {
     /// Remove files from cache
-    #[arg(long, required_unless_present = "from_storage")]
+    ///
+    /// At least one of --from-cache or --from-storage must be given.
+    /// Use `xvc file untrack` to stop tracking files instead.
+    #[arg(long)]
     from_cache: bool,
 
     /// Remove files from storage
-    #[arg(long, required_unless_present = "from_cache", add = ArgValueCompleter::new(storage_identifier_completer))]
+    ///
+    /// At least one of --from-cache or --from-storage must be given.
+    #[arg(long, add = ArgValueCompleter::new(storage_identifier_completer))]
     from_storage: Option<StorageIdentifier>,
 
     /// Remove all versions of the file
@@ -209,4 +220,38 @@ pub fn cmd_remove(output_snd: &XvcOutputSender, xvc_root: &XvcRoot, opts: Remove
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_at_least_one_of_cache_or_storage() {
+        let err = RemoveCLI::try_parse_from(["remove", "data.txt"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        let msg = err.to_string();
+        assert!(
+            msg.contains("<--from-cache|--from-storage <FROM_STORAGE>>"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn accepts_either_or_both_locations() {
+        let opts = RemoveCLI::try_parse_from(["remove", "--from-cache", "data.txt"]).unwrap();
+        assert!(opts.from_cache && opts.from_storage.is_none());
+        let opts =
+            RemoveCLI::try_parse_from(["remove", "--from-storage", "local", "data.txt"]).unwrap();
+        assert!(!opts.from_cache && opts.from_storage.is_some());
+        let opts = RemoveCLI::try_parse_from([
+            "remove",
+            "--from-cache",
+            "--from-storage",
+            "local",
+            "data.txt",
+        ])
+        .unwrap();
+        assert!(opts.from_cache && opts.from_storage.is_some());
+    }
 }
