@@ -428,11 +428,11 @@ mod tests {
     //  right: "**/myfile.*"
     //
     #[test_case("dir", "myfile" => "**/myfile" ; "t1242345310")]
-    #[test_case("dir", "/myfile" => "/**/myfile" ; "t3427001291")]
+    #[test_case("dir", "/myfile" => "/myfile" ; "t3427001291")]
     #[test_case("dir", "myfile/" => "**/myfile/**" ; "t759151905")]
-    #[test_case("dir", "mydir/myfile" => "/**/mydir/myfile" ; "t21199018562")]
-    #[test_case("dir", "/my/file.*" => "/**/my/file.*" ; "t61199018162")]
-    #[test_case("dir", "/mydir/**.*" => "/**/mydir/**.*" ; "t47199018162")]
+    #[test_case("dir", "mydir/myfile" => "/mydir/myfile" ; "t21199018562")]
+    #[test_case("dir", "/my/file.*" => "/my/file.*" ; "t61199018162")]
+    #[test_case("dir", "/mydir/**.*" => "/mydir/**.*" ; "t47199018162")]
     fn test_pattern_line(dir: &str, pattern: &str) -> String {
         let source = Source::File {
             path: PathBuf::from(format!("{dir}.gitignore")),
@@ -512,6 +512,19 @@ mod tests {
     #[test_case("dir-0002", "/**", "dir-0001/file-0001.bin" => matches MatchResult::NoMatch ; "t2090580478" )]
     #[test_case("dir-0002", "/file-0001.bin", "dir-0001/file-0001.bin" => matches MatchResult::NoMatch ; "t1588943529" )]
     #[test_case("dir-0002", "/*.bin", "dir-0001/file-0001.bin" => matches MatchResult::NoMatch ; "t371313784" )]
+    // Patterns with a slash are anchored to the ignore file's directory
+    #[test_case("", "/dir-0001/dir-0001/", "dir-0001/dir-0001/file-0001.bin" => matches MatchResult::Ignore ; "anchored_dir_matches_at_root" )]
+    #[test_case("", "/dir-0001/", "dir-0001/dir-0001/file-0001.bin" => matches MatchResult::Ignore ; "anchored_top_dir_matches_nested_files" )]
+    #[test_case("", "/dir-0001/file-0001.bin", "dir-0001/dir-0001/dir-0001/file-0001.bin" => matches MatchResult::NoMatch ; "anchored_file_doesnt_match_deeper" )]
+    #[test_case("", "/dir-0001/dir-0001/", "dir-0002/dir-0001/dir-0001/file-0001.bin" => matches MatchResult::NoMatch ; "anchored_dir_doesnt_match_deeper" )]
+    #[test_case("", "dir-0001/dir-0001/", "dir-0002/dir-0001/dir-0001/file-0001.bin" => matches MatchResult::NoMatch ; "middle_slash_is_anchored" )]
+    #[test_case("", "dir-0001/", "dir-0002/dir-0001/file-0001.bin" => matches MatchResult::Ignore ; "final_slash_only_matches_anywhere" )]
+    // A file can't be re-included if its parent directory is excluded
+    #[test_case("", "/dir-0001/\n!/dir-0001/file-0001.bin", "dir-0001/file-0001.bin" => matches MatchResult::Ignore ; "whitelist_in_ignored_dir" )]
+    #[test_case("", "dir-0001/\n!dir-0001/dir-0001/file-0001.bin", "dir-0001/dir-0001/file-0001.bin" => matches MatchResult::Ignore ; "whitelist_in_ignored_grandparent" )]
+    #[test_case("", "/dir-0001/*\n!/dir-0001/file-0001.bin", "dir-0001/file-0001.bin" => matches MatchResult::Whitelist ; "whitelist_with_contents_ignored" )]
+    #[test_case("", "/dir-0001/\n!/dir-0001/\n!/dir-0001/file-0001.bin", "dir-0001/file-0001.bin" => matches MatchResult::Whitelist ; "whitelist_with_parent_reincluded" )]
+    #[test_case("", "*.bin\n!file-0001.bin", "dir-0001/file-0001.bin" => matches MatchResult::Whitelist ; "whitelist_file_pattern" )]
     fn test_match_result(dir: &str, contents: &str, path: &str) -> MatchResult {
         test_logging(LevelFilter::Trace);
 

@@ -147,6 +147,17 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether this error only sets the exit status and needs no message, like
+    /// [xvc_core::Error::NoPathIgnored] from `xvc check-ignore`.
+    pub fn is_silent(&self) -> bool {
+        matches!(
+            self,
+            Error::CoreError {
+                source: xvc_core::error::Error::NoPathIgnored
+            }
+        )
+    }
+
     /// Emit debug message for Error
     pub fn debug(self) -> Self {
         debug!("{}", self);

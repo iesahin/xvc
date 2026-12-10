@@ -359,6 +359,7 @@ pub fn dispatch_with_root(cli_opts: cli::XvcCLI, xvc_root_opt: XvcRootOpt) -> Re
         let xvc_root_opt = xvc_root_opt_res.join().unwrap();
         match &xvc_root_opt {
             Ok(_) => debug!(output_snd_clone, "Command completed successfully."),
+            Err(e) if e.is_silent() => {}
             Err(e) => error!(output_snd_clone, "{}", e),
         }
         output_snd_clone.send(None).unwrap();
