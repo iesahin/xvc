@@ -50,7 +50,7 @@ crossbeam = "^0.8"
 
 ## File system
 jwalk = "^0.9"
-walkdir = "^2.5"
+walkdir = "^3.0"
 relative-path = { version = "^2.0", features = ["serde"] }
 path-absolutize = "^4.0"
 glob = "^0.3"
@@ -86,7 +86,7 @@ tempfile = "^3.23"
 
 
 tokio = { version = "^1.48", optional = true, features = ["rt-multi-thread"] }
-rust-s3 = { version = "^0.38", optional = true }
+rust-s3 = { version = "^0.39", optional = true }
 futures = { version = "^0.3", optional = true }
 reqwest = { version = "^0.13", optional = true, features = ["blocking", "json", "gzip"] }
 
