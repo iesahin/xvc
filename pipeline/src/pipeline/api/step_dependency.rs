@@ -108,11 +108,13 @@ impl<'a> XvcDependencyList<'a> {
         if let Some(files) = files {
             let mut deps = self.deps.borrow_mut();
             for file in files {
-                let file_dep = FileDep::new(XvcPath::new(
-                    self.xvc_root,
-                    current_dir,
-                    &PathBuf::from(file),
-                )?);
+                let xvc_path = XvcPath::new(self.xvc_root, current_dir, &PathBuf::from(&file))?;
+                if xvc_path.to_absolute_path(self.xvc_root).is_dir() {
+                    return Err(Error::DirectoryAsFileDependency {
+                        path: xvc_path.to_string(),
+                    });
+                }
+                let file_dep = FileDep::new(xvc_path);
                 deps.push(XvcDependency::File(file_dep));
             }
         }

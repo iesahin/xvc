@@ -25,6 +25,26 @@ pub struct XvcStepCommand {
 
 persist!(XvcStepCommand, "xvc-step-command");
 
+/// The command of an [XvcStep] when it last ran successfully.
+///
+/// This is compared with the current [XvcStepCommand] to decide whether a step should be run again
+/// after its command has been changed, even if its dependencies haven't changed.
+#[derive(Debug, Clone, PartialOrd, Ord, Eq, PartialEq, Serialize, Deserialize)]
+pub struct XvcStepLastCommand {
+    /// The command that was run
+    pub command: String,
+}
+
+persist!(XvcStepLastCommand, "xvc-step-last-command");
+
+impl From<&XvcStepCommand> for XvcStepLastCommand {
+    fn from(c: &XvcStepCommand) -> Self {
+        Self {
+            command: c.command.clone(),
+        }
+    }
+}
+
 impl Display for XvcStepCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.command)

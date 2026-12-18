@@ -47,7 +47,7 @@ use xvc_core::{self, XvcEntity, persist};
 use crate::error::{Error, Result};
 use crate::pipeline::XvcStepInvalidate;
 pub use crate::pipeline::command::CommandProcess;
-pub use crate::pipeline::command::XvcStepCommand;
+pub use crate::pipeline::command::{XvcStepCommand, XvcStepLastCommand};
 pub use crate::pipeline::deps::{XvcDependency, param::XvcParamFormat};
 pub use crate::pipeline::outs::XvcMetricsFormat;
 pub use crate::pipeline::outs::XvcOutput;
@@ -62,7 +62,7 @@ pub use crate::pipeline::api::run::RunCLI;
 #[command(name = "pipeline")]
 pub struct PipelineCLI {
     /// Name of the pipeline this command applies to
-    #[arg(long, short, global = true, add = ArgValueCompleter::new(pipeline_name_completer))]
+    #[arg(long, short, global = true, visible_alias = "name", add = ArgValueCompleter::new(pipeline_name_completer))]
     pub pipeline_name: Option<String>,
 
     /// Subcommand to run
