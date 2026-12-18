@@ -58,7 +58,7 @@ dashmap = { version = "^6.1", features = ["serde", "rayon"] }
 
 ## File system
 jwalk = "^0.9"
-walkdir = "^2.5"
+walkdir = "^3.1"
 reflink = { version = "^0.1", optional = true }
 relative-path = { version = "^2.0", features = ["serde"] }
 path-absolutize = "^4.0"
@@ -87,7 +87,7 @@ lazy_static = "^1.5"
 uuid = { version = "^1.19", features = ["serde", "v4", "fast-rng"] }
 hex = { version = "^0.4", features = ["serde"] }
 url = { version = "^2.5", features = ["serde"] }
-itertools = "^0.15"
+itertools = "^0.16"
 # FIXME: These are mostly used in file/src/common/mod.rs and TextOrBinary wrapper. 
 derive_more = { version = "^2.1", features = [
   "from",

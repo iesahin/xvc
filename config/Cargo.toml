@@ -35,7 +35,7 @@ crossbeam-channel = "^0.5"
 crossbeam = "^0.8"
 
 ## File system
-walkdir = "^2.5"
+walkdir = "^3.1"
 
 ## Logging and errors
 thiserror = "^2.0"
