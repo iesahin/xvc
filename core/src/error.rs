@@ -154,16 +154,10 @@ pub enum Error {
     #[error("Gix Repository Error: {cause}")]
     GixError { cause: String },
 
-    #[error("Gix References Error: {source}")]
-    GixReferencesError {
+    #[error("Gix Error: {source}")]
+    Gix {
         #[from]
-        source: gix::reference::iter::Error,
-    },
-
-    #[error("Gix Init Error: {source}")]
-    GixReferenceInitError {
-        #[from]
-        source: gix::reference::iter::init::Error,
+        source: gix::Error,
     },
 
     #[error("Gix Commit Error: {cause}")]

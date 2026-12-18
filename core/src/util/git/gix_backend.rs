@@ -260,27 +260,25 @@ pub fn commit_xvc_paths(xvc_directory: &Path, message: &str) -> Result<Option<St
         .into_iter()
         .collect();
 
+    // `gix` reports a missing identity as a bare "Author identity is not configured", which does
+    // not say what to do about it. `git` names the configuration keys, so name them here too.
+    // Under `git.backend = "auto"` this is caught before we get here and the `git` binary handles
+    // the commit; reaching this means the in-process backend was asked for explicitly.
+    if repo.author().is_none() || repo.committer().is_none() {
+        return Err(Error::GixCommitError {
+            cause: "no Git identity is configured. Set it with \
+                    `git config --global user.email \"you@example.com\"` and \
+                    `git config --global user.name \"Your Name\"`, or set \
+                    `git.backend = \"auto\"` to let the Git command handle commits"
+                .to_string(),
+        });
+    }
+
     // Writes the ref and the reflog, dereferencing `HEAD` to the branch it points at.
     let commit_id = repo
         .commit("HEAD", message, new_tree, parents)
-        .map_err(|e| match e {
-            // `gix` reports this as a bare "author or committer is missing", which does not say
-            // what to do about it. `git` names the configuration keys, so name them here too.
-            // Under `git.backend = "auto"` this is caught before we get here and the `git` binary
-            // handles the commit; reaching this means the in-process backend was asked for
-            // explicitly.
-            gix::commit::Error::AuthorMissing | gix::commit::Error::CommitterMissing => {
-                Error::GixCommitError {
-                    cause: "no Git identity is configured. Set it with \
-                            `git config --global user.email \"you@example.com\"` and \
-                            `git config --global user.name \"Your Name\"`, or set \
-                            `git.backend = \"auto\"` to let the Git command handle commits"
-                        .to_string(),
-                }
-            }
-            e => Error::GixCommitError {
-                cause: e.to_string(),
-            },
+        .map_err(|e| Error::GixCommitError {
+            cause: e.to_string(),
         })?;
 
     apply_index_edits(&mut index, &workdir, &edits)?;
@@ -458,7 +456,12 @@ fn apply_index_edits(
 ) -> Result<()> {
     for (rela_path, id, kind) in &edits.upserts {
         let rela_bstr: &gix::bstr::BStr = rela_path.as_ref();
-        let absolute = workdir.join(gix::path::from_bstr(rela_bstr));
+        let absolute =
+            workdir.join(
+                gix::path::from_bstr(rela_bstr).map_err(|e| Error::GixIndexError {
+                    cause: e.to_string(),
+                })?,
+            );
         // Not `std::fs::Metadata`: its `created()` reports the inode's *birth* time, while Git
         // records `st_ctime`. Recording the wrong one makes every entry look racy, so `git status`
         // re-hashes the whole tree on each run.
@@ -511,10 +514,15 @@ fn write_index(repo: &gix::Repository, index: &mut gix::index::File) -> Result<(
         .boolean("index.skipHash")
         .unwrap_or(false);
     index
-        .write(gix::index::write::Options {
-            extensions: Default::default(),
-            skip_hash,
-        })
+        .write(
+            gix::index::write::Options {
+                extensions: Default::default(),
+                skip_hash,
+            },
+            // Xvc doesn't honour `core.sharedRepository` here, as it didn't with gix 0.86: gix
+            // keeps the setting private, and the index keeps the process umask.
+            gix::fs::SharedPermissions::Umask,
+        )
         .map_err(|e| Error::GixIndexError {
             cause: e.to_string(),
         })?;
