@@ -139,16 +139,13 @@ pub fn git_checkout_ref(
 ///
 /// Returns the new commit's id, or `None` when there was nothing to commit.
 ///
-/// # The stash
+/// # Files the user staged
 ///
-/// `git commit` commits the whole index; there is no way to ask it for a subset. So anything the
-/// user has staged has to be moved out of the way first and put back afterwards, which is what
-/// [stash_user_staged_files] and [unstash_user_staged_files] are for.
-///
-/// This is the riskiest thing Xvc does, and it runs on every command: a crash between the push and
-/// the pop leaves the user's staged work in a stash they never created. The in-process backend
-/// does not need it — see [`super::gix_backend::commit_xvc_paths`] — so this path exists for the
-/// repositories that cannot use it.
+/// `git commit -- <paths>` commits only the given paths and leaves the rest of the index as it is,
+/// so files the user staged stay staged and don't end up in Xvc's commit. Earlier versions
+/// stashed them around the commit instead. That stash also took Xvc files staged by another Xvc
+/// process and removed them from the workspace, and a crash between push and pop left the user's
+/// work in a stash they never created.
 pub fn git_auto_commit(
     output_snd: &XvcOutputSender,
     git_command: &str,
@@ -158,49 +155,46 @@ pub fn git_auto_commit(
 ) -> Result<Option<String>> {
     debug!(output_snd, "Using Git: {git_command}");
 
-    let git_diff_staged_out = stash_user_staged_files(output_snd, git_command, xvc_root_str)?;
-
-    // Add and commit `.xvc`
-    let mut commit_result = Ok(None);
-    // We check the output of the git add command to see if there were any files added.
-    // "--verbose" is required to get the output we need.
+    // Stage Xvc's own files.
     let mut add_args = vec!["add", "--verbose"];
     add_args.extend(XvcGitPaths::subprocess_pathspecs(xvc_dir_str));
-    match exec_git(git_command, xvc_root_str, &add_args) {
-        Ok(git_add_output) => {
-            if git_add_output.trim().is_empty() {
-                debug!(output_snd, "No files to commit");
-            } else {
-                match exec_git(git_command, xvc_root_str, &["commit", "-m", message]) {
-                    Ok(res_git_commit) => {
-                        debug!(output_snd, "Committing .xvc/ to git: {res_git_commit}");
-                        commit_result = exec_git(git_command, xvc_root_str, &["rev-parse", "HEAD"])
-                            .map(|id| Some(id.trim().to_string()));
-                    }
-                    Err(e) => {
-                        debug!(output_snd, "Error committing .xvc/ to git: {e}");
-                        commit_result = Err(e);
-                    }
-                }
-            }
+    exec_git(git_command, xvc_root_str, &add_args).inspect_err(|e| {
+        debug!(output_snd, "Error adding .xvc/ to git: {e}");
+    })?;
+
+    // Find which of them differ from HEAD. This also picks up Xvc files staged earlier, e.g.
+    // with `git.auto_stage`.
+    let mut diff_args = vec!["diff", "--cached", "--name-only", "-z", "--"];
+    diff_args.extend(XvcGitPaths::subprocess_pathspecs(xvc_dir_str));
+    let staged_xvc_paths = exec_git(git_command, xvc_root_str, &diff_args)?;
+    let pathspecs = staged_xvc_paths
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        // `diff` prints paths relative to the repository root
+        .map(|p| format!(":(top,literal){p}"))
+        .collect::<Vec<String>>();
+
+    if pathspecs.is_empty() {
+        debug!(output_snd, "No files to commit");
+        return Ok(None);
+    }
+
+    // Commit only these paths. Files the user staged stay staged and out of the commit, so they
+    // don't need to be stashed: stashing them would also stash Xvc files that another process
+    // staged, and remove them from the workspace.
+    let mut commit_args = vec!["commit", "-m", message, "--"];
+    commit_args.extend(pathspecs.iter().map(|p| p.as_str()));
+    match exec_git(git_command, xvc_root_str, &commit_args) {
+        Ok(res_git_commit) => {
+            debug!(output_snd, "Committing .xvc/ to git: {res_git_commit}");
+            exec_git(git_command, xvc_root_str, &["rev-parse", "HEAD"])
+                .map(|id| Some(id.trim().to_string()))
         }
         Err(e) => {
-            debug!(output_snd, "Error adding .xvc/ to git: {e}");
-            commit_result = Err(e);
+            debug!(output_snd, "Error committing .xvc/ to git: {e}");
+            Err(e)
         }
     }
-
-    // Pop the stash if there were files we stashed
-
-    if !git_diff_staged_out.trim().is_empty() {
-        debug!(
-            output_snd,
-            "Unstashing user staged files: {git_diff_staged_out}"
-        );
-        unstash_user_staged_files(output_snd, git_command, xvc_root_str)?;
-    }
-
-    commit_result
 }
 
 /// runs `git add .xvc *.gitignore *.xvcignore` to stage the files after Xvc operations
