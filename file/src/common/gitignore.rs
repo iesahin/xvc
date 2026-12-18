@@ -230,3 +230,103 @@ pub fn update_file_gitignores(
 
     Ok(())
 }
+
+/// Remove the `.gitignore` entries Xvc added for `untracked` paths, so that Git sees them again.
+///
+/// Xvc ignores a file with a `/name` line, and sometimes a whole directory with a `/dir/` line, in
+/// the `.gitignore` of the parent directory. For each untracked file this removes the `/name`
+/// line. If one of its parent directories is ignored with a `/dir/` line, that line is removed
+/// too, and the files under it that are still tracked (`remaining`) get their own `/name` lines.
+///
+/// Lines with other patterns, e.g. ones written by the user, are kept as they are.
+pub fn remove_from_gitignores(
+    xvc_root: &AbsolutePath,
+    untracked: &[XvcPath],
+    remaining: &[XvcPath],
+) -> Result<()> {
+    let gitignore_for = |p: &XvcPath| {
+        p.parent()
+            .map(|p| p.join(".gitignore"))
+            .unwrap_or_else(|| RelativePathBuf::from(".gitignore"))
+    };
+
+    // Lines to remove from each .gitignore
+    let mut removals = HashMap::<RelativePathBuf, Vec<String>>::new();
+    // Directories whose ignore lines we remove
+    let mut dirs = Vec::<XvcPath>::new();
+
+    for f in untracked {
+        if let Some(name) = f.file_name() {
+            removals
+                .entry(gitignore_for(f))
+                .or_default()
+                .push(format!("/{name}"));
+        }
+        for dir in f.parents() {
+            if let Some(name) = dir.file_name() {
+                let line = format!("/{name}/");
+                let gi = gitignore_for(&dir);
+                if gitignore_has_line(&gi.to_path(xvc_root), &line) && !dirs.contains(&dir) {
+                    removals.entry(gi).or_default().push(line);
+                    dirs.push(dir);
+                }
+            }
+        }
+    }
+
+    for (gi, lines) in removals {
+        remove_gitignore_lines(&gi.to_path(xvc_root), &lines)?;
+    }
+
+    // Files still tracked under a directory that is no longer ignored need their own lines.
+    let to_ignore: Vec<XvcPath> = remaining
+        .iter()
+        .filter(|p| dirs.iter().any(|d| p.starts_with(d)))
+        .cloned()
+        .collect();
+    if !to_ignore.is_empty() {
+        let gitignore = build_gitignore(xvc_root)?;
+        update_file_gitignores(xvc_root, &gitignore, &to_ignore)?;
+    }
+
+    Ok(())
+}
+
+fn gitignore_has_line(path: &std::path::Path, line: &str) -> bool {
+    std::fs::read_to_string(path)
+        .map(|content| content.lines().any(|l| l.trim_end() == line))
+        .unwrap_or(false)
+}
+
+/// Remove `lines` from the ignore file at `path`, and the comment headers Xvc wrote for the
+/// entries that are now all gone.
+fn remove_gitignore_lines(path: &std::path::Path, lines: &[String]) -> Result<()> {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let kept: Vec<&str> = content
+        .lines()
+        .filter(|l| !lines.iter().any(|r| l.trim_end() == r))
+        .collect();
+
+    const HEADER: &str = "### Following ";
+    let mut result = Vec::<&str>::with_capacity(kept.len());
+    for (i, line) in kept.iter().enumerate() {
+        if line.starts_with(HEADER) {
+            let next = kept.get(i + 1);
+            if next.is_none_or(|n| n.starts_with(HEADER) || n.trim().is_empty()) {
+                continue;
+            }
+        }
+        result.push(line);
+    }
+
+    let mut new_content = result.join("\n");
+    if !new_content.is_empty() {
+        new_content.push('\n');
+    }
+    if new_content != content {
+        std::fs::write(path, new_content)?;
+    }
+    Ok(())
+}
