@@ -1,5 +1,42 @@
 # Xvc Changelog
 
+## v0.8.0 (2026-12-18)
+
+This release fixes the bugs collected in the iesahin/xvc-mono issues. Some
+of the fixes change behaviour that scripts may rely on: see "Changed
+behaviour" below.
+
+### Changed behaviour
+
+- `xvc file track`, `xvc file list` and `xvc file hash` fail with a non-zero exit status when a literal target doesn't exist. A glob that matches nothing is still not an error, and `hash` still prints the digests of the targets it found. (#350)
+- `xvc check-ignore` exits with status 1 when none of its paths is ignored, like `git check-ignore`. Patterns containing a slash are anchored to their `.gitignore`, and a file in an ignored directory stays ignored unless the directory itself is re-included. (#352)
+- `xvc file copy` and `xvc file move` follow `cp` and `mv`: a file copied to an existing directory, or to a path ending with `/`, keeps its name in that directory, and directories can be copied and moved. (#351)
+- Only one Xvc command runs at a time in a repository. A second command waits, and prints `[INFO] Waiting for another Xvc command to finish` unless `--quiet` is given. (#353)
+- Auto-commits commit only Xvc's own paths, without stashing the files the user has staged. (#353)
+- `--name` is accepted as an alias of `-p/--pipeline-name` in pipeline commands. (#355)
+- Xvc now needs Rust 1.95 to build, because of the gix 0.91 upgrade.
+
+### Fixes
+
+- `xvc pipeline run` re-runs a step whose command changed since its last run. (#355)
+- A directory given as a `--file` pipeline dependency is rejected when it's defined, instead of panicking on every run. (#355)
+- `xvc file untrack` no longer panics on directory records, restores symlinked and hardlinked files as copies before removing them from the cache, and removes the `.gitignore` lines Xvc wrote for the untracked files. (#354)
+- `xvc file remove` explains that one of `--from-cache` or `--from-storage` is needed. (#349)
+- Concurrent Xvc commands no longer fail with Git errors or lose staged store files. (#353)
+- `xvc file carry-in --force` no longer destroys the cached content of symlink-rechecked files. (#344)
+- `xvc pipeline run` no longer hangs when a dependency can't be evaluated: the step is marked broken and the error is reported. (#344)
+- A step no longer re-runs because another step's input changed. (#344)
+- Replaced panics with errors in `file carry-in`, `file move`, `file copy`, line, regex and reversed line-range dependencies, the file watcher, the CLI output loops and event log loading. (#344)
+- Local storage implements `list`, and `send` skips files that already exist unless forced. (#344)
+- The Git operations run in process with gix by default, with the `git` binary as a fallback. `git.backend` chooses between `auto`, `gix` and `subprocess`. (#317–#321, #324, #325)
+- Storage operations reuse one Tokio runtime. (#332)
+
+### Dependencies
+
+- Upgraded gix to 0.91. gix 0.86 depended on `bisync`, all of whose releases are yanked, so `cargo install xvc` without `--locked` failed to resolve.
+- Bump all package versions to `0.8.0`.
+- Update internal dependencies to match the new version.
+
 ## v0.7.1-alpha.5 (2026-07-21)
 
 - Added Dropbox storage support (`xvc storage new dropbox`). Credentials are read from `DROPBOX_ACCESS_TOKEN` or `XVC_STORAGE_ACCESS_TOKEN_<storage_name>`. Closes #290.
