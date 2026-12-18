@@ -2,6 +2,10 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and release, e.g. v0.8.0"
+        required: true
   # schedule:
   #   - cron: "17 17 * * *"
   # pull_request:
@@ -86,6 +90,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # A tag push checks out the tag; a manual run checks out the tag it's given.
+          ref: ${{ inputs.tag || github.ref }}
       - name: Build binary
         uses: houseabsolute/actions-rust-cross@v1
         with:
@@ -99,3 +106,51 @@ jobs:
           executable-name: xvc
           changes-file: "CHANGELOG.md"
           target: ${{ matrix.platform.target }}
+
+  # actions-rust-release@v1 only packages the binaries and uploads them as run artifacts. v0 also
+  # created the GitHub release; since the v1 bump (#308) nothing did, so collect them here.
+  github-release:
+    name: GitHub release
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Download the packaged binaries
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Extract the release notes from CHANGELOG.md
+        run: |
+          # The lines under "## <tag> (...)" up to the next "## " heading.
+          awk -v tag="$TAG" '
+            index($0, "## " tag " ") == 1 || $0 == "## " tag { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## $TAG' section"
+            exit 1
+          fi
+          ls -l dist
+
+      - name: Create the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          body_path: release-notes.md
+          # Pre-release tags such as v0.7.1-alpha.5 aren't marked latest.
+          prerelease: ${{ contains(env.TAG, '-') }}
+          make_latest: ${{ !contains(env.TAG, '-') }}
+          files: dist/*
+          fail_on_unmatched_files: true
