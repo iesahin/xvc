@@ -30,7 +30,10 @@ fn main() -> Result<()> {
     }
 
     let cli_opts = xvc::cli::XvcCLI::from_args_os(std::env::args_os())?;
-    xvc::cli::dispatch(cli_opts)?;
-
-    Ok(())
+    match xvc::cli::dispatch(cli_opts) {
+        Ok(_) => Ok(()),
+        // Errors that only set the exit status, e.g. `check-ignore` with no ignored paths
+        Err(e) if e.is_silent() => std::process::exit(1),
+        Err(e) => Err(e),
+    }
 }

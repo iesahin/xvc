@@ -3,7 +3,7 @@ use crate::{Result, Source};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use crate::pattern::{MatchResult, Pattern};
+use crate::pattern::{MatchResult, PathKind, Pattern};
 use rayon::prelude::*;
 
 use fast_glob::glob_match;
@@ -138,15 +138,21 @@ impl IgnoreRules {
             path_str.to_string()
         };
 
-        {
+        let whitelisted = {
             let whitelist_patterns = self.whitelist_patterns.read().unwrap();
-            if let Some(p) = whitelist_patterns
+            whitelist_patterns
                 .par_iter()
                 .find_any(|pattern| glob_match(&pattern.glob, &path))
-            {
-                watch!(p);
-                return MatchResult::Whitelist;
+                .is_some()
+        };
+
+        if whitelisted {
+            // As in Git, a file can't be re-included if one of its parent directories is
+            // excluded.
+            if self.has_excluded_parent(&path) {
+                return MatchResult::Ignore;
             }
+            return MatchResult::Whitelist;
         }
 
         {
@@ -161,6 +167,29 @@ impl IgnoreRules {
         }
 
         MatchResult::NoMatch
+    }
+
+    /// Whether a parent directory of `path` (in the form `check` uses internally) is ignored and
+    /// not whitelisted itself.
+    fn has_excluded_parent(&self, path: &str) -> bool {
+        let trimmed = path.trim_end_matches('/');
+        let ignore_patterns = self.ignore_patterns.read().unwrap();
+        let whitelist_patterns = self.whitelist_patterns.read().unwrap();
+        trimmed
+            .match_indices('/')
+            .map(|(i, _)| &trimmed[..=i])
+            // The root itself is not a parent we can ignore
+            .filter(|dir| *dir != "/")
+            .any(|dir| {
+                let dir_no_slash = &dir[..dir.len() - 1];
+                // Directory patterns end with `/**` and match `dir/`. Others are matched against
+                // the directory name, so that `dir/*` doesn't count as excluding `dir` itself.
+                let matches = |pattern: &Pattern| match pattern.path_kind {
+                    PathKind::Directory => glob_match(&pattern.glob, dir),
+                    PathKind::Any => glob_match(&pattern.glob, dir_no_slash),
+                };
+                ignore_patterns.iter().any(matches) && !whitelist_patterns.iter().any(matches)
+            })
     }
 
     /// Merges the ignore and whitelist patterns of another `IgnoreRules` instance into this one.
